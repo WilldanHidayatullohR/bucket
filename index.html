@@ -137,16 +137,26 @@
             // Kumpulan Partikel
             const bouquetParticles = [];
             const ambientStars = [];
-            const butterflyTemplate = [];
-            const butterflies = [];
-            const sparkleTrail = [];
+            const WP = [];
+            const BF = [
+                { s: 0.36, ph: [0, 1.3, 2.1, 0.4], f: [0.55, 0.83, 0.67], A: [1.5, 0.7, 1.4], p: 0 },
+                { s: 0.26, ph: [2, 0.4, 4, 1.8], f: [0.7, 0.61, 0.9], A: [1.3, 0.6, 1.2], p: 2 },
+                { s: 0.19, ph: [4, 2.6, 1, 3.1], f: [0.9, 1.05, 0.75], A: [1.1, 0.5, 1.0], p: 4 }
+            ];
+            let trail = [];
+            const READY = 0.4; // Detik mulai muncul setelah di-load / replay
 
             // Fungsi bantu matematika
+            const TAU = Math.PI * 2;
+            const rnd = () => Math.random();
             function clamp(val, min, max) {
                 return Math.max(min, Math.min(max, val));
             }
             function lerp(a, b, t) {
                 return a + (b - a) * t;
+            }
+            function mix(c1, c2, t) {
+                return [lerp(c1[0], c2[0], t), lerp(c1[1], c2[1], t), lerp(c1[2], c2[2], t)];
             }
             function smoothstep(edge0, edge1, x) {
                 const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
@@ -156,8 +166,43 @@
                 const len = Math.hypot(x, y, z) || 1;
                 return [x / len, y / len, z / len];
             }
+            function nrm(v) {
+                return normalize(v[0], v[1], v[2]);
+            }
+            function cross(a, b) {
+                return [
+                    a[1] * b[2] - a[2] * b[1],
+                    a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0]
+                ];
+            }
 
-            // 7. BINTANG DEBU AMBIEN & KUPU-KUPU BIRU HIDUP
+            // Generator sayap kupu-kupu (sesuai modul baru)
+            function wing(cx, cy, rx, ry, rot, n) {
+                for (let i = 0; i < n; i++) {
+                    const a = rnd() * TAU;
+                    const q = Math.sqrt(rnd());
+                    const lx = Math.cos(a) * q * rx;
+                    const ly = Math.sin(a) * q * ry;
+                    const x = cx + lx * Math.cos(rot) - ly * Math.sin(rot);
+                    const y = cy + lx * Math.sin(rot) + ly * Math.cos(rot);
+                    let c = mix([60, 140, 255], [20, 70, 210], q);
+                    if (q > 0.82) c = [10, 25, 80];
+                    else if (rnd() < 0.06) c = [140, 220, 255];
+                    WP.push([x, y, c]);
+                }
+            }
+
+            const bpos = (b, t) => {
+                const rad = 1 + 0.9 * (0.5 + 0.5 * Math.sin(0.35 * t + b.ph[3]));
+                return [
+                    b.A[0] * rad * Math.sin(b.f[0] * t + b.ph[0]),
+                    0.4 + b.A[1] * Math.sin(b.f[1] * t + b.ph[1]) + 0.3 * Math.sin(2.3 * t),
+                    b.A[2] * rad * Math.cos(b.f[2] * t + b.ph[2])
+                ];
+            };
+
+            // 7. BINTANG DEBU AMBIEN & INISIALISASI SAYAP KUPU-KUPU BARU
             function generateAmbient() {
                 ambientStars.length = 0;
                 for (let i = 0; i < 160; i++) {
@@ -173,81 +218,11 @@
                     });
                 }
 
-                // Template Bentuk Sayap Kupu-Kupu (gradien biru elektrik, cyan, tepi putih/hitam)
-                butterflyTemplate.length = 0;
-                for (const side of [-1, 1]) {
-                    for (let i = 0; i < 165; i++) {
-                        const u = Math.random();
-                        const v = Math.random();
-                        const angle = u * Math.PI * 2;
-                        const wingR = (Math.exp(Math.cos(angle)) - 2 * Math.cos(4 * angle) + Math.pow(Math.sin(angle / 12), 5)) * 4.6 * Math.sqrt(v);
-                        const lx = Math.abs(Math.sin(angle) * wingR) * side;
-                        const lz = Math.cos(angle) * wingR * 0.85;
-                        const isEdge = v > 0.78;
-                        const isRimTip = v > 0.9;
-                        const isInner = v < 0.35;
-
-                        let r = 25, g = 140, b = 255;
-                        if (isInner) {
-                            r = 75; g = 215; b = 255; // Cyan terang di pangkal
-                        } else if (isRimTip) {
-                            // Ujung sayap kombinasi putih berkilau & gelap tipis
-                            if (Math.sin(angle * 8) > 0.2) {
-                                r = 225; g = 248; b = 255;
-                            } else {
-                                r = 18; g = 35; b = 68;
-                            }
-                        } else if (isEdge) {
-                            r = 120; g = 225; b = 255;
-                        }
-
-                        butterflyTemplate.push({
-                            side,
-                            lx,
-                            ly: 0,
-                            lz,
-                            r,
-                            g,
-                            b,
-                            size: isEdge ? 1.4 : 1.1
-                        });
-                    }
-                }
-                // Tubuh tipis kupu-kupu
-                for (let bIdx = -5; bIdx <= 5; bIdx++) {
-                    butterflyTemplate.push({
-                        side: 0,
-                        lx: 0,
-                        ly: 0,
-                        lz: bIdx * 1.9,
-                        r: 185, g: 230, b: 255,
-                        size: 1.05
-                    });
-                }
-
-                // 3 Kupu-Kupu dengan ukuran & orbit organik berbeda
-                butterflies.length = 0;
-                butterflies.push(
-                    {
-                        scale: 1.15, phase: 0.0, speed: 0.42,
-                        rx: 138, rz: 128, baseY: 78, ampY: 54,
-                        freqX: 1.0, freqZ: 1.0, freqY: 2.0,
-                        hoverFreq: 0.28, flapPhase: 0, prevPos: { x: 138, y: 78, z: 0 }
-                    },
-                    {
-                        scale: 0.72, phase: 2.15, speed: 0.56,
-                        rx: 162, rz: 145, baseY: 105, ampY: 46,
-                        freqX: 1.0, freqZ: 2.0, freqY: 1.5,
-                        hoverFreq: 0.37, flapPhase: 1.4, prevPos: { x: -90, y: 110, z: 100 }
-                    },
-                    {
-                        scale: 0.58, phase: 4.3, speed: 0.64,
-                        rx: 118, rz: 155, baseY: 55, ampY: 62,
-                        freqX: 2.0, freqZ: 1.0, freqY: 2.5,
-                        hoverFreq: 0.31, flapPhase: 2.8, prevPos: { x: 0, y: 40, z: -120 }
-                    }
-                );
-                sparkleTrail.length = 0;
+                // Bentuk sayap depan & belakang dari modul baru
+                WP.length = 0;
+                wing(0.55, 0.3, 0.55, 0.32, 0.35, 150);
+                wing(0.38, -0.32, 0.36, 0.3, -0.2, 95);
+                trail = [];
             }
 
             // Penambahan partikel buket dengan posisi awal acak (scattered dust)
@@ -646,6 +621,8 @@
             btnReplay.addEventListener('click', () => {
                 assembleProgress = 0;
                 isAssembling = true;
+                time = 0;
+                trail = [];
             });
 
             sizeSlider.addEventListener('input', (e) => {
@@ -758,120 +735,98 @@
                     });
                 }
 
-                // 3. KUPU-KUPU BIRU HIDUP (Orbit 3D + Kepakan Dinamis + Jejak Kilau)
-                for (let k = 0; k < butterflies.length; k++) {
-                    const bf = butterflies[k];
-                    const t = time * bf.speed + bf.phase;
+                // 3. KUPU-KUPU BIRU HIDUP (Modul Baru: Sayap Depan/Belakang + Trail Padat)
+                const WORLD_SCALE = 76; // Skala konversi koordinat modul ke dunia buket
+                const Y_OFFSET = 58;    // Naikkan orbit agar tepat di sekitar bunga
+                const dt = 0.016;
+                const tb = time - READY;
+                const ap = smoothstep(0, 1.5, tb);
 
-                    // Modulasi jarak untuk momen mendekati kelopak bunga seolah mencari nektar
-                    const nectarDip = 0.62 + 0.38 * Math.sin(time * bf.hoverFreq + bf.phase);
-                    const bx = Math.cos(t * bf.freqX) * bf.rx * nectarDip + Math.sin(t * 1.7) * 16;
-                    const bz = Math.sin(t * bf.freqZ) * bf.rz * nectarDip + Math.cos(t * 1.3) * 16;
-                    const by = bf.baseY + Math.sin(t * bf.freqY) * bf.ampY * (0.65 + 0.35 * nectarDip);
-
-                    // Arah gerak (velocity vector)
-                    const vx = bx - bf.prevPos.x;
-                    const vy = by - bf.prevPos.y;
-                    const vz = bz - bf.prevPos.z;
-                    bf.prevPos = { x: bx, y: by, z: bz };
-
-                    // Orientasi tubuh (yaw, pitch) menghadap arah terbang
-                    const yaw = Math.atan2(vx, vz);
-                    const horizSpeed = Math.hypot(vx, vz) || 0.001;
-                    const pitch = clamp(Math.atan2(vy, horizSpeed), -0.65, 0.65);
-
-                    // Kepakan dinamis: cepat saat menanjak, meluncur (glide) saat turun
-                    const flapRate = vy > 0.06 ? 13.5 : (vy < -0.06 ? 4.2 : 8.5);
-                    bf.flapPhase += 0.016 * flapRate;
-                    const flapAngle = vy < -0.18
-                        ? 0.28 + Math.sin(bf.flapPhase) * 0.22 // Meluncur pelan
-                        : Math.sin(bf.flapPhase) * 1.05;       // Mengepak penuh
-
-                    const cYaw = Math.cos(yaw), sYaw = Math.sin(yaw);
-                    const cPit = Math.cos(pitch), sPit = Math.sin(pitch);
-
-                    // Tambah jejak debu/kilauan biru halus dari ujung sayap
-                    if (Math.random() < 0.65) {
-                        const side = Math.random() < 0.5 ? -1 : 1;
-                        const tipX = side * 14 * bf.scale * Math.cos(flapAngle);
-                        const tipY = Math.abs(14 * bf.scale) * Math.sin(flapAngle);
-                        const rx = tipX * cYaw;
-                        const rz = -tipX * sYaw;
-                        sparkleTrail.push({
-                            x: bx + rx,
-                            y: by + tipY,
-                            z: bz + rz,
-                            vx: (Math.random() - 0.5) * 0.45,
-                            vy: -0.25 - Math.random() * 0.35,
-                            vz: (Math.random() - 0.5) * 0.45,
-                            life: 1.0,
-                            decay: 0.018 + Math.random() * 0.016,
-                            size: (0.9 + Math.random() * 0.9) * bf.scale
-                        });
-                    }
-
-                    // Proyeksi setiap titik partikel kupu-kupu
-                    for (let i = 0; i < butterflyTemplate.length; i++) {
-                        const bp = butterflyTemplate[i];
-                        let lx = bp.lx * bf.scale;
-                        let ly = bp.ly * bf.scale;
-                        let lz = bp.lz * bf.scale;
-
-                        // Kepakan sayap kiri/kanan terhadap sumbu tubuh (Z lokal)
-                        if (bp.side !== 0) {
-                            const wingDist = Math.abs(lx);
-                            lx = bp.side * wingDist * Math.cos(flapAngle);
-                            ly = wingDist * Math.sin(flapAngle);
-                        }
-
-                        // Rotasi pitch (X lokal)
-                        const py1 = ly * cPit - lz * sPit;
-                        const pz1 = ly * sPit + lz * cPit;
-                        // Rotasi yaw (Y dunia)
-                        const wx = bx + lx * cYaw + pz1 * sYaw;
-                        const wy = by + py1;
-                        const wz = bz - lx * sYaw + pz1 * cYaw;
-
-                        const p = project(wx, wy, wz);
-                        if (p.rz < -400) continue;
-                        const sz = Math.max(1.1, bp.size * bf.scale * particleScale * p.persp * baseScale);
+                if (tb >= 0) {
+                    const plot = (wx, wy, wz, r, g, b, szMod, alpha = 0.96) => {
+                        const p = project(wx * WORLD_SCALE, wy * WORLD_SCALE + Y_OFFSET, wz * WORLD_SCALE);
+                        if (p.rz < -400) return;
+                        const sz = Math.max(1.0, szMod * WORLD_SCALE * 0.72 * particleScale * p.persp * baseScale);
                         drawList.push({
                             px: p.px,
                             py: p.py,
                             rz: p.rz,
                             sz,
-                            r: bp.r | 0,
-                            g: bp.g | 0,
-                            b: bp.b | 0,
-                            a: 0.94
+                            r: clamp(r, 0, 255) | 0,
+                            g: clamp(g, 0, 255) | 0,
+                            b: clamp(b, 0, 255) | 0,
+                            a: alpha
                         });
-                    }
-                }
+                    };
 
-                // Update & proyeksi jejak kilauan biru (sparkle trail)
-                for (let i = sparkleTrail.length - 1; i >= 0; i--) {
-                    const st = sparkleTrail[i];
-                    st.x += st.vx;
-                    st.y += st.vy;
-                    st.z += st.vz;
-                    st.life -= st.decay;
-                    if (st.life <= 0) {
-                        sparkleTrail.splice(i, 1);
-                        continue;
+                    for (const b of BF) {
+                        const p = bpos(b, tb);
+                        const q = bpos(b, tb + 0.05);
+                        const v = [(q[0] - p[0]) / 0.05, (q[1] - p[1]) / 0.05, (q[2] - p[2]) / 0.05];
+                        const f = nrm(v);
+
+                        b.p += dt * (v[1] > 0 ? 16 : 5);
+                        const al = (v[1] > 0 ? 0.9 : 0.35) * Math.sin(b.p) + 0.3;
+                        const ca = Math.cos(al);
+                        const sa = Math.sin(al);
+
+                        const rt = nrm(cross(f, [0, 1, 0]));
+                        const up = cross(rt, f);
+                        const k = b.s * ap;
+
+                        for (const sd of [-1, 1]) {
+                            for (const w of WP) {
+                                const x = w[0] * k;
+                                const y = w[1] * k;
+                                plot(
+                                    p[0] + rt[0] * sd * x * ca + up[0] * x * sa + f[0] * y,
+                                    p[1] + rt[1] * sd * x * ca + up[1] * x * sa + f[1] * y,
+                                    p[2] + rt[2] * sd * x * ca + up[2] * x * sa + f[2] * y,
+                                    w[2][0], w[2][1], w[2][2], 0.024
+                                );
+                            }
+                        }
+
+                        // Tubuh gelap kupu-kupu
+                        for (let i = -5; i <= 5; i++) {
+                            plot(
+                                p[0] + f[0] * i * 0.07 * k * 3,
+                                p[1] + f[1] * i * 0.07 * k * 3,
+                                p[2] + f[2] * i * 0.07 * k * 3,
+                                25, 30, 70, 0.025
+                            );
+                        }
+
+                        // Tambah partikel trail kilauan
+                        for (let i = 0; i < 3; i++) {
+                            trail.push({
+                                x: p[0] + (rnd() - 0.5) * 0.08,
+                                y: p[1] + (rnd() - 0.5) * 0.08,
+                                z: p[2] + (rnd() - 0.5) * 0.08,
+                                l: 1,
+                                vx: (rnd() - 0.5) * 0.2,
+                                vy: -0.05 - rnd() * 0.15,
+                                vz: (rnd() - 0.5) * 0.2
+                            });
+                        }
                     }
-                    const p = project(st.x, st.y, st.z);
-                    if (p.rz < -400) continue;
-                    const sz = Math.max(1.0, st.size * st.life * particleScale * p.persp * baseScale * 1.4);
-                    drawList.push({
-                        px: p.px,
-                        py: p.py,
-                        rz: p.rz,
-                        sz,
-                        r: 130,
-                        g: 225,
-                        b: 255,
-                        a: st.life * 0.75
-                    });
+
+                    if (trail.length > 1000) trail.splice(0, trail.length - 1000);
+                    trail = trail.filter(d => (d.l -= dt * 0.8) > 0);
+                    for (const d of trail) {
+                        d.x += d.vx * dt;
+                        d.y += d.vy * dt;
+                        d.z += d.vz * dt;
+                        const k = d.l * (0.6 + 0.4 * rnd());
+                        plot(
+                            d.x, d.y, d.z,
+                            90 * k + 120 * k * k,
+                            170 * k + 60 * k * k,
+                            255 * k,
+                            0.018,
+                            clamp(d.l, 0, 1) * 0.9
+                        );
+                    }
                 }
 
                 // Urutkan dari belakang ke depan (depth sorting)

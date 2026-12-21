@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mawar 3D Mekar (Assemble Pixel)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: radial-gradient(ellipse at 50% 35%, #240b16 0%, #070308 70%, #020103 100%);
+            font-family: 'Inter', system-ui, sans-serif;
+            color: #fce7f3;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+            cursor: grab;
+        }
+        canvas:active {
+            cursor: grabbing;
+        }
+        .glass-panel {
+            background: rgba(20, 8, 16, 0.58);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(244, 114, 182, 0.22);
+        }
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 4px;
+            background: rgba(244, 114, 182, 0.25);
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            background: #f43f5e;
+            border: 2px solid #ffe4e6;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(244, 63, 94, 0.7);
+        }
+    </style>
+</head>
+<body class="relative">
+
+    <!-- Canvas Utama -->
+    <canvas id="scene"></canvas>
+
+    <!-- Header Judul -->
+    <div class="pointer-events-none fixed top-0 left-0 right-0 flex flex-col items-center pt-5 px-4 text-center z-10">
+        <h1 class="text-lg sm:text-xl font-medium tracking-wide text-pink-100 drop-shadow-[0_0_12px_rgba(244,63,94,0.45)]">
+        </h1>
+        <p id="statusText" class="text-[11px] sm:text-xs font-mono text-pink-300/80 mt-1 tracking-wider uppercase">
+        </p>
+    </div>
+
+    <!-- Panel Kontrol Bawah -->
+    <div class="fixed bottom-0 left-0 right-0 p-4 sm:p-5 flex justify-center z-10 pointer-events-none">
+        <div class="glass-panel pointer-events-auto w-full max-w-md rounded-2xl p-3.5 sm:p-4 shadow-2xl flex flex-col gap-3">
+            <!-- Slider Tahap Mekar -->
+            <div class="flex items-center gap-3">
+                <span class="text-[11px] text-pink-200/80 w-16 shrink-0">Tahap</span>
+                <input id="bloomSlider" type="range" min="0" max="1" step="0.001" value="0" class="flex-1">
+                <span id="bloomPercent" class="text-[11px] font-mono text-pink-200 w-9 text-right shrink-0">0%</span>
+            </div>
+
+            <!-- Tombol Aksi -->
+            <div class="flex items-center justify-center gap-2 pt-0.5">
+                <button id="replayBtn" class="flex-1 bg-gradient-to-r from-rose-600 to-pink-500 hover:from-rose-500 hover:to-pink-400 text-white text-xs sm:text-sm font-medium py-2 px-4 rounded-xl shadow-lg shadow-rose-900/40 transition active:scale-95">
+                    Rangkai & Mekarkan
+                </button>
+                <button id="autoRotateBtn" class="glass-panel hover:bg-pink-500/20 text-pink-100 text-xs sm:text-sm py-2 px-3.5 rounded-xl transition active:scale-95">
+                    Putar: ON
+                </button>
+            </div>
+
+            <p class="text-[10px] text-center text-pink-200/50">
+            </p>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // 1. INISIALISASI CANVAS & FUNGSI MATEMATIKA
+        // ============================================================
+        const canvas = document.getElementById('scene');
+        const ctx = canvas.getContext('2d');
+        const statusText = document.getElementById('statusText');
+        const bloomSlider = document.getElementById('bloomSlider');
+        const bloomPercent = document.getElementById('bloomPercent');
+        const replayBtn = document.getElementById('replayBtn');
+        const autoRotateBtn = document.getElementById('autoRotateBtn');
+
+        const TAU = Math.PI * 2;
+        const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+        const lerp = (a, b, t) => a + (b - a) * t;
+        const smoothstep = (e0, e1, x) => {
+            const t = clamp((x - e0) / (e1 - e0), 0, 1);
+            return t * t * (3 - 2 * t);
+        };
+        const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+        const cross = (a, b) => [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0]
+        ];
+        const nrm = v => {
+            const l = Math.hypot(v[0], v[1], v[2]) || 1;
+            return [v[0] / l, v[1] / l, v[2] / l];
+        };
+
+        // PRNG deterministik agar pola partikel konsisten
+        let seed = 42;
+        const rnd = () => {
+            seed = (seed * 16807) % 2147483647;
+            return (seed - 1) / 2147483646;
+        };
+
+        // State Kamera & Interaksi
+        let width = 0, height = 0, dpr = 1;
+        let rotY = 0.4, rotX = 0.25;
+        let zoom = 1.0;
+        let autoRotate = true;
+        let isDragging = false;
+        let lastX = 0, lastY = 0;
+
+        // Waktu & Animasi (Fase 1: Rangkai Pixel -> Fase 2: Mekar)
+        let assemble = 0;       // 0 = partikel tersebar acak, 1 = membentuk kuncup
+        let isAssembling = true;
+        let bloom = 0;          // 0 = kuncup tertutup, 1 = mekar sempurna
+        let isPlayingBloom = false;
+        let elapsed = 0;
+        let lastTime = performance.now();
+
+        function resize() {
+            dpr = Math.min(window.devicePixelRatio || 1, 2);
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = Math.floor(width * dpr);
+            canvas.height = Math.floor(height * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // ============================================================
+        // 2. PEMBANGUNAN GEOMETRI MAWAR 3D (SINGLE STEM)
+        // ============================================================
+        const staticPoints = []; // Batang, duri, daun, sepal
+        const petalPoints = [];  // Kelopak mawar (memiliki posisi kuncup & mekar)
+        const ambientDust = [];  // Debu berkilau di latar
+
+        function addStatic(x, y, z, r, g, b, size = 1.1, alpha = 0.92) {
+            // Posisi awal acak tersebar untuk animasi merangkai pixel
+            const ang = rnd() * TAU;
+            const dist = 120 + rnd() * 220;
+            const sx = Math.cos(ang) * dist;
+            const sy = (rnd() - 0.5) * 320;
+            const sz = Math.sin(ang) * dist;
+            staticPoints.push({
+                x, y, z,
+                sx, sy, sz,
+                delay: rnd() * 0.35,
+                r, g, b, size, alpha
+            });
+        }
+
+        // Batang melengkung berduri
+        function buildStem() {
+            const steps = 175;
+            for (let i = 0; i <= steps; i++) {
+                const t = i / steps;
+                const y = lerp(18, -145, t);
+                const x = Math.sin(t * Math.PI * 1.15) * 8;
+                const z = Math.cos(t * Math.PI * 0.85) * 5 - 3;
+                const radius = lerp(4.2, 3.0, t);
+
+                for (let j = 0; j < 9; j++) {
+                    const ang = (j / 9) * TAU + t * 2.5;
+                    const px = x + Math.cos(ang) * radius;
+                    const pz = z + Math.sin(ang) * radius;
+                    const shade = 0.72 + 0.28 * Math.cos(ang);
+                    addStatic(px, y, pz, 38 * shade, 118 * shade, 46 * shade, 1.15, 0.94);
+                }
+
+                // Duri mawar
+                if (i > 22 && i < 155 && i % 19 === 0) {
+                    const da = i * 1.7;
+                    const dx = Math.cos(da), dz = Math.sin(da);
+                    for (let k = 0; k < 7; k++) {
+                        const f = k / 6;
+                        const tx = x + dx * (radius + f * 9.5);
+                        const ty = y - f * 4.8;
+                        const tz = z + dz * (radius + f * 9.5);
+                        addStatic(tx, ty, tz, 115, 42, 34, 1.0 - f * 0.3, 0.95);
+                    }
+                }
+            }
+        }
+
+        // Daun bergerigi kiri & kanan
+        function buildLeaves() {
+            const leafConfigs = [
+                { t: 0.42, dir: 1, pitch: -0.25, yaw: 0.3, scale: 1.0 },
+                { t: 0.65, dir: -1, pitch: -0.35, yaw: -0.45, scale: 0.92 }
+            ];
+
+            for (const cfg of leafConfigs) {
+                const by = lerp(18, -145, cfg.t);
+                const bx = Math.sin(cfg.t * Math.PI * 1.15) * 8;
+                const bz = Math.cos(cfg.t * Math.PI * 0.85) * 5 - 3;
+
+                const subLeaves = [
+                    { off: 38, angle: 0.0, size: 1.0 },
+                    { off: 20, angle: 0.95, size: 0.68 },
+                    { off: 20, angle: -0.95, size: 0.68 }
+                ];
+
+                // Tangkai daun
+                for (let i = 0; i <= 18; i++) {
+                    const u = i / 18;
+                    const px = bx + cfg.dir * u * 38 * cfg.scale;
+                    const py = by + u * 10 * cfg.scale;
+                    const pz = bz + Math.sin(cfg.yaw) * u * 22 * cfg.scale;
+                    addStatic(px, py, pz, 42, 125, 50, 0.95, 0.9);
+                }
+
+                for (const sub of subLeaves) {
+                    const lx0 = bx + cfg.dir * sub.off * cfg.scale;
+                    const ly0 = by + (sub.off / 38) * 10 * cfg.scale;
+                    const lz0 = bz + Math.sin(cfg.yaw) * (sub.off / 38) * 22 * cfg.scale;
+                    const L = 34 * cfg.scale * sub.size;
+                    const W = 15 * cfg.scale * sub.size;
+
+                    for (let i = 0; i <= 18; i++) {
+                        const u = i / 18;
+                        const wMax = W * Math.sin(Math.pow(u, 0.6) * Math.PI) * (1 + 0.08 * Math.sin(u * 35));
+                        for (let j = -7; j <= 7; j++) {
+                            const v = j / 7;
+                            const localX = u * L;
+                            const localZ = v * wMax;
+                            const localY = -Math.abs(v) * wMax * 0.25 - u * u * 6;
+
+                            const ca = Math.cos(sub.angle), sa = Math.sin(sub.angle);
+                            const rx = (localX * ca - localZ * sa) * cfg.dir;
+                            const rz = localX * sa + localZ * ca;
+                            const midrib = Math.exp(-v * v * 28);
+                            const vein = 0.5 + 0.5 * Math.sin((u * 26 - Math.abs(v) * 10));
+                            const shade = 0.68 + 0.32 * (1 - Math.abs(v)) + midrib * 0.14;
+                            const rCol = lerp(28, 86, midrib * 0.8 + u * 0.18) * shade;
+                            const gCol = lerp(95, 178, midrib * 0.65 + vein * 0.12 + u * 0.2) * shade;
+                            const bCol = lerp(34, 72, midrib * 0.4 + u * 0.2) * shade;
+                            addStatic(
+                                lx0 + rx,
+                                ly0 + localY + u * 4,
+                                lz0 + rz + Math.sin(cfg.yaw) * rx * 0.25,
+                                rCol, gCol, bCol,
+                                midrib > 0.5 ? 1.05 : 0.92, 0.94
+                            );
+                        }
+                    }
+                    // Tetesan embun di daun
+                    for (let d = 0; d < 2; d++) {
+                        const du = 0.35 + rnd() * 0.45;
+                        const dv = (rnd() - 0.5) * 0.7;
+                        const wD = W * Math.sin(Math.pow(du, 0.6) * Math.PI);
+                        const lx = du * L, lz = dv * wD, ly = -Math.abs(dv) * wD * 0.25 - du * du * 6 + 1.2;
+                        const ca = Math.cos(sub.angle), sa = Math.sin(sub.angle);
+                        const rx = (lx * ca - lz * sa) * cfg.dir;
+                        const rz = lx * sa + lz * ca;
+                        addStatic(lx0 + rx, ly0 + ly + du * 4, lz0 + rz + Math.sin(cfg.yaw) * rx * 0.25, 220, 245, 255, 1.35, 0.95);
+                    }
+                }
+            }
+        }
+
+        // Kelopak hijau (sepal) di bawah bunga
+        function buildSepals() {
+            // Pangkal bunga (receptacle / hip)
+            for (let i = 0; i <= 10; i++) {
+                const u = i / 10;
+                const r = Math.sin(u * Math.PI) * 14 + 3;
+                const y = lerp(16, 36, u);
+                for (let j = 0; j < 14; j++) {
+                    const ang = (j / 14) * TAU;
+                    addStatic(Math.cos(ang) * r, y, Math.sin(ang) * r, 46, 128, 52, 1.05, 0.92);
+                }
+            }
+            // 5 daun sepal
+            for (let m = 0; m < 5; m++) {
+                const phi = (m / 5) * TAU + 0.3;
+                for (let i = 0; i <= 14; i++) {
+                    const u = i / 14;
+                    const len = u * 34;
+                    const r = 12 + len * Math.sin(0.8 + u * 1.1);
+                    const y = 30 + len * Math.cos(0.8 + u * 1.1) - u * u * 14;
+                    const w = (1 - u * 0.85) * 6.5 * Math.sin(Math.pow(u, 0.45) * Math.PI);
+                    for (let j = -3; j <= 3; j++) {
+                        const v = j / 3;
+                        const ang = phi + (v * w) / Math.max(r, 8);
+                        addStatic(Math.cos(ang) * r, y, Math.sin(ang) * r, 52, 145, 58, 0.95, 0.92);
+                    }
+                }
+            }
+        }
+
+        // 34 kelopak mawar berlapis (Golden Angle) dengan bentuk lebih bulat
+        function buildRosePetals() {
+            const totalPetals = 34;
+            const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+            // Putik & benang sari keemasan di tengah bunga
+            for (let s = 0; s < 55; s++) {
+                const a = s * goldenAngle;
+                const rad = Math.sqrt(s / 55) * 10;
+                const h = 42 + rnd() * 11;
+                addStatic(
+                    Math.cos(a) * rad, h, Math.sin(a) * rad,
+                    255, lerp(185, 232, rnd()), lerp(45, 110, rnd()),
+                    1.05, 0.96
+                );
+            }
+
+            for (let p = 0; p < totalPetals; p++) {
+                const layer = p / (totalPetals - 1); // 0 = dalam, 1 = luar
+                const phi = p * goldenAngle;
+
+                // Ukuran kelopak: luar lebih lebar dan lebih tinggi
+                const L = lerp(34, 62, layer) * (0.94 + rnd() * 0.12);
+                const W = lerp(18, 42, layer) * (0.94 + rnd() * 0.12);
+                const r0 = lerp(3, 18, layer);
+                const y0 = lerp(36, 26, layer);
+
+                // Kelopak luar mulai mekar lebih dulu
+                const openStart = lerp(0.45, 0.0, layer);
+                const openEnd = Math.min(1.0, openStart + 0.55);
+
+                const nu = 19;
+                const nv = 16;
+                for (let i = 0; i <= nu; i++) {
+                    const u = i / nu;
+                    // Bentuk kelopak dibulatkan agar tidak lancip di ujung
+                    const roundedProfile = Math.pow(Math.sin(Math.pow(u, 0.52) * Math.PI), 0.72);
+                    const widthAtU = W * (0.22 + 0.78 * roundedProfile) * (1 - 0.12 * Math.pow(u, 4));
+
+                    for (let j = 0; j <= nv; j++) {
+                        const v = (j / nv) * 2 - 1;
+
+                        // 1) Posisi KUNCUP (Bud): rapat melengkung ke atas menutup sumbu
+                        const budTilt = lerp(0.10, 0.34, layer) + u * 0.35 - Math.pow(u, 2.2) * 0.85;
+                        const rBud = Math.max(2, r0 + u * L * Math.sin(budTilt) * 0.85 + Math.cos(v * 1.1) * 2.5);
+                        const yBud = y0 + u * L * Math.cos(budTilt * 0.7);
+                        const angBud = phi + (v * widthAtU * 0.85) / Math.max(rBud, 8);
+                        const xBud = Math.cos(angBud) * rBud;
+                        const zBud = Math.sin(angBud) * rBud;
+
+                        // 2) Posisi MEKAR (Full Bloom): terbuka keluar dengan ujung menggulung lembut
+                        const bloomTilt = lerp(0.28, 1.32, layer) + u * lerp(0.25, 0.65, layer);
+                        const curlOut = Math.pow(Math.max(0, u - 0.52), 1.6) * lerp(8, 22, layer);
+                        const rBloom = r0 + u * L * Math.sin(bloomTilt) + curlOut;
+                        const yBloom = y0 + u * L * Math.cos(bloomTilt) - curlOut * 0.38 + Math.sin(v * Math.PI * 0.5) * 0.8;
+                        const angBloom = phi + (v * widthAtU) / Math.max(rBloom, 8);
+                        const xBloom = Math.cos(angBloom) * rBloom;
+                        const zBloom = Math.sin(angBloom) * rBloom;
+                        // Gradasi warna merah beludru ke tepi pink lembut + aksen urat kelopak
+                        const edgeFactor = Math.max(smoothstep(0.62, 1.0, u), smoothstep(0.68, 1.0, Math.abs(v)) * u);
+                        const veinTex = 0.92 + 0.08 * Math.sin(v * 20 + u * 6);
+                        const depthShade = lerp(0.66, 1.06, layer) * (0.84 + 0.16 * u) * veinTex;
+                        const rr = lerp(135, 252, edgeFactor * 0.72 + u * 0.28) * depthShade;
+                        const gg = lerp(14, 96, edgeFactor * 0.85) * depthShade;
+                        const bb = lerp(36, 124, edgeFactor * 0.9) * depthShade;
+                        const isDew = (u > 0.25 && u < 0.82 && Math.abs(v) < 0.75 && rnd() < 0.0045);
+
+                        // Posisi awal acak tersebar untuk animasi merangkai pixel
+                        const scatterAng = rnd() * TAU;
+                        const scatterDist = 110 + rnd() * 210;
+                        const xs = Math.cos(scatterAng) * scatterDist;
+                        const ys = (rnd() - 0.5) * 280;
+                        const zs = Math.sin(scatterAng) * scatterDist;
+
+                        petalPoints.push({
+                            xs, ys, zs,
+                            xb: xBud, yb: yBud, zb: zBud,
+                            xf: xBloom, yf: yBloom, zf: zBloom,
+                            delay: rnd() * 0.38,
+                            r: isDew ? 235 : rr,
+                            g: isDew ? 245 : gg,
+                            b: isDew ? 255 : bb,
+                            size: isDew ? 1.45 : ((u > 0.86 || Math.abs(v) > 0.86) ? 1.12 : 1.02),
+                            openStart,
+                            openEnd
+                        });
+                    }
+                }
+            }
+        }
+
+        function buildAmbient() {
+            for (let i = 0; i < 95; i++) {
+                ambientDust.push({
+                    x: (rnd() - 0.5) * 340,
+                    y: (rnd() - 0.5) * 320,
+                    z: (rnd() - 0.5) * 340,
+                    spd: 6 + rnd() * 14,
+                    phase: rnd() * TAU,
+                    size: 0.7 + rnd() * 0.8
+                });
+            }
+        }
+
+        // Bangun semua bagian mawar
+        buildStem();
+        buildLeaves();
+        buildSepals();
+        buildRosePetals();
+        buildAmbient();
+
+        // ============================================================
+        // 3. MODUL KUPU-KUPU BIRU 3D & JEJAK KILAU
+        // ============================================================
+        const WP = [];
+        function wing(cx, cy, rx, ry, rot, n) {
+            for (let i = 0; i < n; i++) {
+                const a = rnd() * TAU, q = Math.sqrt(rnd());
+                const lx = Math.cos(a) * q * rx, ly = Math.sin(a) * q * ry;
+                const x = cx + lx * Math.cos(rot) - ly * Math.sin(rot);
+                const y = cy + lx * Math.sin(rot) + ly * Math.cos(rot);
+                let c = [lerp(75, 25, q), lerp(155, 85, q), lerp(255, 220, q)];
+                if (q > 0.82) c = [15, 32, 95];
+                else if (rnd() < 0.08) c = [155, 230, 255];
+                WP.push([x, y, c]);
+            }
+        }
+        wing(0.55, 0.3, 0.55, 0.32, 0.35, 110);
+        wing(0.38, -0.32, 0.36, 0.3, -0.2, 70);
+
+        const BF = [
+            { s: 0.34, ph: [0, 1.3, 2.1, 0.4], f: [0.55, 0.83, 0.67], A: [1.35, 0.65, 1.25], p: 0 },
+            { s: 0.25, ph: [2, 0.4, 4, 1.8], f: [0.7, 0.61, 0.9], A: [1.15, 0.55, 1.1], p: 2 }
+        ];
+        const bpos = (b, t) => {
+            const rad = 1 + 0.55 * (0.5 + 0.5 * Math.sin(0.35 * t + b.ph[3]));
+            return [
+                b.A[0] * rad * Math.sin(b.f[0] * t + b.ph[0]),
+                0.75 + b.A[1] * Math.sin(b.f[1] * t + b.ph[1]) + 0.22 * Math.sin(2.1 * t),
+                b.A[2] * rad * Math.cos(b.f[2] * t + b.ph[2])
+            ];
+        };
+        const trail = [];
+
+        // ============================================================
+        // 4. PROYEKSI 3D & RENDER LOOP
+        // ============================================================
+        function render(now) {
+            const dt = Math.min((now - lastTime) / 1000, 0.05);
+            lastTime = now;
+            elapsed += dt;
+
+            // Fase 1: Merangkai partikel pixel menjadi kuncup mawar
+            if (isAssembling) {
+                assemble = clamp(assemble + dt * 0.28, 0, 1);
+                statusText.textContent = 'Merangkai pixel...';
+                if (assemble >= 1) {
+                    isAssembling = false;
+                    isPlayingBloom = true;
+                    statusText.textContent = 'Sedang mekar...';
+                }
+            } else if (isPlayingBloom) {
+                // Fase 2: Mawar mekar dari kuncup ke mekar sempurna
+                bloom = clamp(bloom + dt * 0.19, 0, 1);
+                bloomSlider.value = bloom.toFixed(3);
+                bloomPercent.textContent = Math.round(bloom * 100) + '%';
+                if (bloom >= 1) {
+                    isPlayingBloom = false;
+                    statusText.textContent = 'Mekar sempurna';
+                } else {
+                    statusText.textContent = 'Sedang mekar...';
+                }
+            }
+
+            if (autoRotate && !isDragging) {
+                rotY += dt * 0.28;
+            }
+
+            ctx.clearRect(0, 0, width, height);
+
+            const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+            const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+            const fov = 420;
+            const camDist = 340 / zoom;
+            const cx = width * 0.5;
+            const cy = height * 0.54;
+            const baseScale = Math.min(width, height) / 420;
+
+            const drawList = [];
+
+            const project = (x, y, z, r, g, b, sz = 1.0, alpha = 1.0) => {
+                // Rotasi sumbu Y lalu X
+                const rx = x * cosY + z * sinY;
+                const rz1 = -x * sinY + z * cosY;
+                const ry = y * cosX - rz1 * sinX;
+                const rz = y * sinX + rz1 * cosX;
+
+                const zDepth = rz + camDist;
+                if (zDepth < 20) return;
+
+                const pScale = (fov / zDepth) * baseScale;
+                const sx = cx + rx * pScale;
+                const sy = cy - ry * pScale;
+                if (sx < -20 || sx > width + 20 || sy < -20 || sy > height + 20) return;
+
+                const finalSize = Math.max(0.85, sz * pScale * 1.45);
+                drawList.push({ sx, sy, z: zDepth, r, g, b, sz: finalSize, alpha });
+            };
+
+            // 1. Render debu latar
+            for (const d of ambientDust) {
+                const dy = ((d.y + elapsed * d.spd + 160) % 320) - 160;
+                const twinkle = 0.35 + 0.45 * Math.sin(elapsed * 2.2 + d.phase);
+                project(d.x, dy, d.z, 255, 190, 210, d.size, twinkle * 0.55);
+            }
+
+            // 2. Render Batang, Duri, Daun & Sepal (dengan animasi merangkai pixel)
+            for (const pt of staticPoints) {
+                const aT = easeOutCubic(smoothstep(pt.delay, pt.delay + 0.65, assemble));
+                const x = lerp(pt.sx, pt.x, aT);
+                const y = lerp(pt.sy, pt.y, aT);
+                const z = lerp(pt.sz, pt.z, aT);
+                const alpha = lerp(0.35, pt.alpha, aT);
+                project(x, y, z, pt.r, pt.g, pt.b, pt.size, alpha);
+            }
+
+            // 3. Render Kelopak Mawar (Pixel Acak -> Kuncup -> Mekar)
+            for (const pt of petalPoints) {
+                const aT = easeOutCubic(smoothstep(pt.delay, pt.delay + 0.62, assemble));
+                const t = easeOutCubic(smoothstep(pt.openStart, pt.openEnd, bloom));
+                const tx = lerp(pt.xb, pt.xf, t);
+                const ty = lerp(pt.yb, pt.yf, t);
+                const tz = lerp(pt.zb, pt.zf, t);
+
+                const x = lerp(pt.xs, tx, aT);
+                const y = lerp(pt.ys, ty, aT);
+                const z = lerp(pt.zs, tz, aT);
+                const alpha = lerp(0.38, 0.96, aT);
+                project(x, y, z, pt.r, pt.g, pt.b, pt.size, alpha);
+            }
+
+            // Helper plot koordinat ternormalisasi untuk kupu-kupu & lebah
+            const UNIT = 72;
+            const plot = (x, y, z, r, g, b, sz, alpha = 0.95) => {
+                project(x * UNIT, y * UNIT, z * UNIT, r, g, b, sz * UNIT * 0.72, alpha);
+            };
+
+            // 4. Render Kupu-Kupu Biru 3D & Jejak Kilau (muncul perlahan saat pixel sudah terbentuk)
+            const insectFade = smoothstep(0.55, 1.0, assemble);
+            if (insectFade > 0.01) {
+                for (const b of BF) {
+                    const p = bpos(b, elapsed);
+                    const q = bpos(b, elapsed + 0.05);
+                    const v = [(q[0] - p[0]) / 0.05, (q[1] - p[1]) / 0.05, (q[2] - p[2]) / 0.05];
+                    const f = nrm(v);
+
+                    b.p += dt * (v[1] > 0 ? 15 : 5);
+                    const al = (v[1] > 0 ? 0.9 : 0.35) * Math.sin(b.p) + 0.3;
+                    const ca = Math.cos(al), sa = Math.sin(al);
+                    const rt = nrm(cross(f, [0, 1, 0]));
+                    const up = cross(rt, f);
+                    const k = b.s * insectFade;
+
+                    for (const sd of [-1, 1]) {
+                        for (const w of WP) {
+                            const x = w[0] * k, y = w[1] * k;
+                            plot(
+                                p[0] + rt[0] * sd * x * ca + up[0] * x * sa + f[0] * y,
+                                p[1] + rt[1] * sd * x * ca + up[1] * x * sa + f[1] * y,
+                                p[2] + rt[2] * sd * x * ca + up[2] * x * sa + f[2] * y,
+                                w[2][0], w[2][1], w[2][2], 0.022, 0.95 * insectFade
+                            );
+                        }
+                    }
+                    for (let i = -4; i <= 4; i++) {
+                        plot(
+                            p[0] + f[0] * i * 0.07 * k * 3,
+                            p[1] + f[1] * i * 0.07 * k * 3,
+                            p[2] + f[2] * i * 0.07 * k * 3,
+                            25, 35, 85, 0.024, 0.95 * insectFade
+                        );
+                    }
+                    for (let i = 0; i < 2; i++) {
+                        trail.push({
+                            x: p[0] + (rnd() - 0.5) * 0.06,
+                            y: p[1] + (rnd() - 0.5) * 0.06,
+                            z: p[2] + (rnd() - 0.5) * 0.06,
+                            l: 1,
+                            vx: (rnd() - 0.5) * 0.16,
+                            vy: -0.05 - rnd() * 0.12,
+                            vz: (rnd() - 0.5) * 0.16
+                        });
+                    }
+                }
+            }
+
+            if (trail.length > 520) trail.splice(0, trail.length - 520);
+            for (let i = trail.length - 1; i >= 0; i--) {
+                const d = trail[i];
+                d.l -= dt * 0.9;
+                if (d.l <= 0) {
+                    trail.splice(i, 1);
+                    continue;
+                }
+                d.x += d.vx * dt;
+                d.y += d.vy * dt;
+                d.z += d.vz * dt;
+                const k = d.l * (0.65 + 0.35 * rnd());
+                plot(d.x, d.y, d.z, 110 * k + 110 * k * k, 185 * k + 60 * k * k, 255 * k, 0.017, d.l * 0.85 * insectFade);
+            }
+
+            // 5. Render 2 Lebah Kecil Kuning-Hitam
+            if (insectFade > 0.01) {
+                const bees = [
+                    { radX: 0.95, radZ: 0.88, yOff: 0.65, spd: 1.75, ph: 0.0 },
+                    { radX: 0.78, radZ: 1.05, yOff: 0.95, spd: -1.45, ph: 2.5 }
+                ];
+                for (const bee of bees) {
+                    const bt = elapsed * bee.spd + bee.ph;
+                    const bx = Math.cos(bt) * bee.radX + Math.sin(bt * 2.2) * 0.12;
+                    const bz = Math.sin(bt) * bee.radZ + Math.cos(bt * 1.8) * 0.12;
+                    const by = bee.yOff + Math.sin(bt * 3.0) * 0.16;
+
+                    for (let s = -2; s <= 2; s++) {
+                        const isStripe = (s % 2 === 0);
+                        const off = s * 0.05;
+                        plot(
+                            bx - Math.sin(bt) * off,
+                            by,
+                            bz + Math.cos(bt) * off,
+                            isStripe ? 255 : 28,
+                            isStripe ? 210 : 24,
+                            isStripe ? 35 : 18,
+                            0.032, 0.98 * insectFade
+                        );
+                    }
+                    const flap = Math.sin(elapsed * 42 + bee.ph) * 0.065;
+                    for (const sd of [-1, 1]) {
+                        plot(
+                            bx + Math.cos(bt) * sd * 0.075,
+                            by + 0.055 + flap,
+                            bz + Math.sin(bt) * sd * 0.075,
+                            235, 245, 255, 0.025, 0.78 * insectFade
+                        );
+                    }
+                }
+            }
+
+            // Urutkan berdasarkan kedalaman Z (belakang ke depan)
+            drawList.sort((a, b) => b.z - a.z);
+
+            for (const p of drawList) {
+                ctx.fillStyle = `rgba(${p.r | 0},${p.g | 0},${p.b | 0},${p.alpha.toFixed(2)})`;
+                ctx.fillRect(p.sx - p.sz * 0.5, p.sy - p.sz * 0.5, p.sz, p.sz);
+            }
+
+            requestAnimationFrame(render);
+        }
+
+        // ============================================================
+        // 5. EVENT LISTENER (INTERAKSI & KONTROL)
+        // ============================================================
+        bloomSlider.addEventListener('input', e => {
+            assemble = 1;
+            isAssembling = false;
+            bloom = parseFloat(e.target.value);
+            bloomPercent.textContent = Math.round(bloom * 100) + '%';
+            isPlayingBloom = false;
+            statusText.textContent = bloom >= 0.99 ? 'Mekar sempurna' : (bloom <= 0.01 ? 'Kuncup tertutup' : 'Mode manual');
+        });
+
+        replayBtn.addEventListener('click', () => {
+            assemble = 0;
+            isAssembling = true;
+            bloom = 0;
+            isPlayingBloom = false;
+            bloomSlider.value = '0';
+            bloomPercent.textContent = '0%';
+            trail.length = 0;
+            statusText.textContent = 'Merangkai pixel...';
+        });
+
+        autoRotateBtn.addEventListener('click', () => {
+            autoRotate = !autoRotate;
+            autoRotateBtn.textContent = autoRotate ? 'Putar: ON' : 'Putar: OFF';
+        });
+
+        // Kontrol Drag Mouse / Sentuhan
+        canvas.addEventListener('pointerdown', e => {
+            isDragging = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            canvas.setPointerCapture(e.pointerId);
+        });
+        canvas.addEventListener('pointermove', e => {
+            if (!isDragging) return;
+            const dx = e.clientX - lastX;
+            const dy = e.clientY - lastY;
+            rotY += dx * 0.008;
+            rotX = clamp(rotX + dy * 0.006, -0.75, 0.75);
+            lastX = e.clientX;
+            lastY = e.clientY;
+        });
+        canvas.addEventListener('pointerup', () => { isDragging = false; });
+        canvas.addEventListener('pointercancel', () => { isDragging = false; });
+
+        // Kontrol Zoom Scroll
+        canvas.addEventListener('wheel', e => {
+            zoom = clamp(zoom * (1 - e.deltaY * 0.001), 0.55, 1.9);
+        }, { passive: true });
+
+        // Mulai Animasi
+        requestAnimationFrame(render);
+    </script>
+</body>
+</html>

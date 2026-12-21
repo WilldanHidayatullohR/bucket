@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mawar Mekar 3D</title>
+
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(
+        ellipse at 50% 35%,
+        #2b0e1a 0%,
+        #07030a 70%
+      );
+      font-family: system-ui, sans-serif;
+      color: #f0d5dc;
+    }
+
+    canvas {
+      display: block;
+      touch-action: none;
+    }
+
+    #ui {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 14px 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: center;
+    }
+
+    #row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      width: min(520px, 100%);
+    }
+
+    input[type="range"] {
+      flex: 1;
+      accent-color: #d2284a;
+    }
+
+    button {
+      background: none;
+      color: inherit;
+      border: 1px solid #6b3347;
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 13px;
+    }
+
+    #st {
+      font: 12px ui-monospace, monospace;
+      opacity: 0.75;
+    }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <div id="st"></div>
+    <div id="row">
+      <button id="re">Mekar Ulang</button>
+      <input id="sl" type="range" min="0" max="1" step="0.001" value="0">
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    const T = THREE;
+    const TAU = Math.PI * 2;
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const cl = (x, a, b) => Math.max(a, Math.min(b, x));
+
+    const sst = (a, b, x) => {
+      x = cl((x - a) / (b - a), 0, 1);
+      return x * x * (3 - 2 * x);
+    };
+
+    let sd = 5;
+    const rnd = () => {
+      sd = (sd * 16807) % 2147483647;
+      return (sd - 1) / 2147483646;
+    };
+
+    const mix3 = (a, b, t) => [
+      lerp(a[0], b[0], t),
+      lerp(a[1], b[1], t),
+      lerp(a[2], b[2], t),
+    ];
+
+    const NU = 16;
+    const NV = 12;
+
+    // Kelopak: permukaan parametrik yang berubah sesuai fase mekar.
+    function endR(a0, k, r0, L) {
+      let r = r0;
+
+      for (let i = 0; i < NU; i++) {
+        r += (L / NU) * Math.sin(a0 + k * ((i + 0.5) / NU));
+        r = Math.max(r, 0.015);
+      }
+
+      return r;
+    }
+
+    function solveK(a0, r0, L, tr) {
+      let lo = -6;
+      let hi = 1;
+
+      for (let i = 0; i < 30; i++) {
+        const m = (lo + hi) / 2;
+
+        if (endR(a0, m, r0, L) > tr) {
+          hi = m;
+        } else {
+          lo = m;
+        }
+      }
+
+      return (lo + hi) / 2;
+    }
+
+    function mk(s, mat) {
+      s.kc = solveK(s.a0c, s.r0, s.L, s.tr);
+      s.wf = s.wf || (
+        (u, W) =>
+          W *
+          (0.14 + 0.86 * Math.sqrt(u)) *
+          Math.sqrt(1 - Math.pow(u, 4))
+      );
+
+      const n = (NU + 1) * (NV + 1);
+      const pos = new Float32Array(n * 3);
+      const col = new Float32Array(n * 3);
+      const idx = [];
+
+      for (let i = 0; i < NU; i++) {
+        for (let j = 0; j < NV; j++) {
+          const a = i * (NV + 1) + j;
+          idx.push(
+            a,
+            a + NV + 1,
+            a + 1,
+            a + 1,
+            a + NV + 1,
+            a + NV + 2
+          );
+        }
+      }
+
+      for (let i = 0; i <= NU; i++) {
+        for (let j = 0; j <= NV; j++) {
+          const c = s.colf(i / NU, (j / NV) * 2 - 1);
+          const q = (i * (NV + 1) + j) * 3;
+          col[q] = c[0];
+          col[q + 1] = c[1];
+          col[q + 2] = c[2];
+        }
+      }
+
+      const g = new T.BufferGeometry();
+      g.setAttribute("position", new T.BufferAttribute(pos, 3));
+      g.setAttribute("color", new T.BufferAttribute(col, 3));
+      g.setIndex(idx);
+
+      const m = new T.Mesh(g, mat);
+      m.frustumCulled = false;
+      s.g = g;
+      s.pos = pos;
+      s.mesh = m;
+
+      return s;
+    }
+
+    function upd(s, b) {
+      const bl = sst(s.s0, s.s0 + 0.55, b);
+      const a0 = lerp(s.a0c, s.a0o, bl);
+      const k = lerp(s.kc, s.ko, bl);
+      const R = [];
+      const Y = [];
+
+      let r = s.r0;
+      let y = s.y0;
+
+      for (let i = 0; i <= NU; i++) {
+        const u = i / NU;
+
+        if (i) {
+          const al =
+            a0 +
+            k * (u - 0.5 / NU) +
+            s.curl * bl * Math.pow(Math.max(0, u - 0.6), 1.5) * 3;
+
+          r = Math.max(r + (s.L / NU) * Math.sin(al), 0.015);
+          y += (s.L / NU) * Math.cos(al);
+        }
+
+        R[i] = r;
+        Y[i] = y;
+      }
+
+      for (let i = 0; i <= NU; i++) {
+        const u = i / NU;
+        const w = s.wf(u, s.W);
+
+        for (let j = 0; j <= NV; j++) {
+          const v = (j / NV) * 2 - 1;
+          const q = (i * (NV + 1) + j) * 3;
+          const ang =
+            s.phi +
+            cl((v * w) / Math.max(R[i], 0.05), -2.2, 2.2);
+          const rr = R[i] + 0.05 * bl * u * v * v + s.off;
+          const yy =
+            Y[i] +
+            0.03 * bl * u * Math.sin(v * 5 + s.phi * 3 + u * 4) +
+            0.05 * bl * u * u * v * v;
+
+          s.pos[q] = rr * Math.cos(ang);
+          s.pos[q + 1] = yy;
+          s.pos[q + 2] = rr * Math.sin(ang);
+        }
+      }
+
+      s.g.attributes.position.needsUpdate = true;
+      s.g.computeVertexNormals();
+    }
+
+    // Scene
+    const renderer = new T.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+    });
+
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    renderer.outputEncoding = T.sRGBEncoding;
+    document.body.prepend(renderer.domElement);
+
+    const scene = new T.Scene();
+    const cam = new T.PerspectiveCamera(40, 1, 0.1, 50);
+
+    scene.add(new T.HemisphereLight(0xffd9e2, 0x1a0a14, 0.6));
+
+    const key = new T.DirectionalLight(0xfff0e6, 1.3);
+    key.position.set(3, 5, 4);
+    scene.add(key);
+
+    const rim = new T.DirectionalLight(0xff4a78, 0.8);
+    rim.position.set(-4, 2, -4);
+    scene.add(rim);
+
+    const pivot = new T.Group();
+    const plant = new T.Group();
+    plant.position.y = 0.9;
+    pivot.add(plant);
+    scene.add(pivot);
+
+    const petalMat = new T.MeshStandardMaterial({
+      vertexColors: true,
+      side: T.DoubleSide,
+      roughness: 0.5,
+      emissive: 0x2a0008,
+      emissiveIntensity: 0.5,
+    });
+
+    const greenMat = new T.MeshStandardMaterial({
+      vertexColors: true,
+      side: T.DoubleSide,
+      roughness: 0.6,
+    });
+
+    const stemMat = new T.MeshStandardMaterial({
+      color: 0x2f6b2a,
+      roughness: 0.6,
+    });
+
+    const petalCol = (l) => (u, v) => {
+      const e = Math.abs(v);
+      let c = mix3(
+        [0.3, 0.01, 0.04],
+        [0.58, 0.02, 0.07],
+        sst(0, 0.6, u)
+      );
+
+      c = mix3(
+        c,
+        [0.85, 0.1, 0.16],
+        sst(0.8, 1, u) * 0.55 + sst(0.72, 1, e) * 0.3 * u
+      );
+
+      const k =
+        (0.6 + 0.1 * l) *
+        (1 + 0.07 * Math.sin(v * 18 + u * 3)) *
+        1.3;
+
+      return [c[0] * k, c[1] * k, c[2] * k];
+    };
+
+    const sepalCol = (u, v) =>
+      mix3(
+        [0.05, 0.2, 0.06],
+        [0.16, 0.42, 0.15],
+        Math.exp(-v * v * 8) * 0.6 + u * 0.2
+      );
+
+    const layers = [
+      { n: 3, r0: 0.03, L: 0.5, W: 0.2, a0c: 0.05, a0o: 0.1, ko: 0.2, s0: 0.45 },
+      { n: 5, r0: 0.07, L: 0.62, W: 0.28, a0c: 0.12, a0o: 0.3, ko: 0.4, s0: 0.32 },
+      { n: 6, r0: 0.12, L: 0.74, W: 0.36, a0c: 0.22, a0o: 0.6, ko: 0.55, s0: 0.22 },
+      { n: 7, r0: 0.18, L: 0.84, W: 0.43, a0c: 0.32, a0o: 0.95, ko: 0.7, s0: 0.12 },
+      { n: 8, r0: 0.24, L: 0.92, W: 0.5, a0c: 0.42, a0o: 1.25, ko: 0.85, s0: 0 },
+    ];
+
+    const parts = [];
+
+    layers.forEach((Ly, l) => {
+      for (let m = 0; m < Ly.n; m++) {
+        const s = mk(
+          {
+            r0: Ly.r0,
+            y0: -0.04 * l,
+            L: Ly.L * (0.95 + 0.1 * rnd()),
+            W: Ly.W * (0.93 + 0.14 * rnd()),
+            phi:
+              (m / Ly.n) * TAU +
+              l * 0.9 +
+              rnd() * 0.25,
+            a0c: Ly.a0c,
+            a0o: Ly.a0o * (0.9 + 0.2 * rnd()),
+            ko: Ly.ko,
+            s0: Ly.s0 + rnd() * 0.05,
+            curl: l * 0.25,
+            tr: 0.035,
+            off: (l * 8 + m) * 0.0022,
+            colf: petalCol(l),
+          },
+          petalMat
+        );
+
+        plant.add(s.mesh);
+        parts.push(s);
+      }
+    });
+
+    // Sepal: daun kelopak hijau yang menekuk ke bawah saat mekar.
+    for (let m = 0; m < 5; m++) {
+      const s = mk(
+        {
+          r0: 0.12,
+          y0: -0.1,
+          L: 0.62,
+          W: 0.075,
+          phi: (m / 5) * TAU + 0.3,
+          a0c: 0.22,
+          a0o: 2,
+          ko: 0.4,
+          s0: -0.05,
+          curl: 0,
+          tr: 0.12,
+          off: 0.03,
+          colf: sepalCol,
+          wf: (u, W) =>
+            W *
+            Math.sin(
+              Math.PI * Math.pow(0.02 + 0.98 * u, 0.65)
+            ) *
+            (1 - 0.3 * u),
+        },
+        greenMat
+      );
+
+      plant.add(s.mesh);
+      parts.push(s);
+    }
+
+    const hip = new T.Mesh(
+      new T.SphereGeometry(1, 20, 14),
+      stemMat
+    );
+    hip.scale.set(0.17, 0.21, 0.17);
+    hip.position.y = -0.2;
+    plant.add(hip);
+
+    // Tangkai, duri, dan daun
+    const curve = new T.CatmullRomCurve3([
+      new T.Vector3(0, -0.3, 0),
+      new T.Vector3(0.03, -0.9, 0.04),
+      new T.Vector3(-0.04, -1.8, -0.02),
+      new T.Vector3(0.05, -3, 0.02),
+    ]);
+
+    plant.add(
+      new T.Mesh(
+        new T.TubeGeometry(curve, 40, 0.042, 12, false),
+        stemMat
+      )
+    );
+
+    const thornMat = new T.MeshStandardMaterial({
+      color: 0x6a2a1e,
+      roughness: 0.7,
+    });
+
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.3;
+      const o = new T.Vector3(
+        Math.cos(a),
+        0,
+        Math.sin(a)
+      );
+      const d = new T.Vector3(o.x, -0.35, o.z).normalize();
+      const p = curve.getPointAt(0.12 + i * 0.085);
+      const th = new T.Mesh(
+        new T.ConeGeometry(0.03, 0.15, 6).translate(0, 0.075, 0),
+        thornMat
+      );
+
+      th.quaternion.setFromUnitVectors(
+        new T.Vector3(0, 1, 0),
+        d
+      );
+      th.position
+        .copy(p)
+        .addScaledVector(o, 0.04);
+      plant.add(th);
+    }
+
+    function leafGeo(L, W) {
+      const nu = 12;
+      const nv = 6;
+      const pos = [];
+      const col = [];
+      const idx = [];
+
+      for (let i = 0; i <= nu; i++) {
+        for (let j = 0; j <= nv; j++) {
+          const u = i / nu;
+          const v = (j / nv) * 2 - 1;
+          const w =
+            W *
+            Math.pow(Math.sin(Math.PI * (0.04 + 0.92 * u)), 0.65) *
+            (1 + 0.07 * Math.sin(u * 80));
+
+          pos.push(
+            v * w,
+            -Math.abs(v) * w * 0.4 - 0.2 * u * u,
+            u * L
+          );
+
+          col.push(
+            ...mix3(
+              [0.04, 0.2, 0.06],
+              [0.14, 0.42, 0.15],
+              Math.exp(-v * v * 30) * 0.8 + u * 0.15
+            )
+          );
+        }
+      }
+
+      for (let i = 0; i < nu; i++) {
+        for (let j = 0; j < nv; j++) {
+          const a = i * (nv + 1) + j;
+          idx.push(
+            a,
+            a + nv + 1,
+            a + 1,
+            a + 1,
+            a + nv + 1,
+            a + nv + 2
+          );
+        }
+      }
+
+      const g = new T.BufferGeometry();
+      g.setAttribute(
+        "position",
+        new T.Float32BufferAttribute(pos, 3)
+      );
+      g.setAttribute(
+        "color",
+        new T.Float32BufferAttribute(col, 3)
+      );
+      g.setIndex(idx);
+      g.computeVertexNormals();
+
+      return g;
+    }
+
+    const LG = leafGeo(0.55, 0.17);
+
+    function leaf(t, ang) {
+      const g = new T.Group();
+
+      g.add(
+        new T.Mesh(
+          new T.CylinderGeometry(0.012, 0.016, 0.5, 6)
+            .rotateX(Math.PI / 2)
+            .translate(0, 0, 0.25),
+          stemMat
+        )
+      );
+
+      [
+        [0.5, 0, 1],
+        [0.18, 1.1, 0.7],
+        [0.18, -1.1, 0.7],
+        [0.34, 0.9, 0.85],
+        [0.34, -0.9, 0.85],
+      ].forEach((a) => {
+        const m = new T.Mesh(LG, greenMat);
+        m.position.z = a[0];
+        m.rotation.y = a[1];
+        m.scale.setScalar(a[2]);
+        g.add(m);
+      });
+
+      g.position.copy(curve.getPointAt(t));
+      g.rotation.order = "YXZ";
+      g.rotation.y = ang;
+      g.rotation.x = -0.45;
+      plant.add(g);
+    }
+
+    leaf(0.3, 0.6);
+    leaf(0.55, 0.6 + Math.PI);
+    leaf(0.78, 1.2);
+
+    // Serbuk berkilau
+    const NP = 120;
+    const pp = new Float32Array(NP * 3);
+
+    for (let i = 0; i < NP; i++) {
+      pp[i * 3] = (rnd() - 0.5) * 5;
+      pp[i * 3 + 1] = rnd() * 5 - 2.5;
+      pp[i * 3 + 2] = (rnd() - 0.5) * 5;
+    }
+
+    const pg = new T.BufferGeometry();
+    pg.setAttribute("position", new T.BufferAttribute(pp, 3));
+
+    scene.add(
+      new T.Points(
+        pg,
+        new T.PointsMaterial({
+          color: 0xffb0c0,
+          size: 0.035,
+          transparent: true,
+          opacity: 0.55,
+          blending: T.AdditiveBlending,
+          depthWrite: false,
+        })
+      )
+    );
+
+    // Kontrol dan loop
+    const sl = document.getElementById("sl");
+    const st = document.getElementById("st");
+
+    let base = 7.2;
+    let zoom = 1;
+    let drag = false;
+    let lx = 0;
+    let ly = 0;
+    let play = true;
+    let tm = 0;
+    let b = 0;
+    let drawn = -1;
+    let last = performance.now();
+
+    function rs() {
+      const w = innerWidth;
+      const h = innerHeight;
+
+      renderer.setSize(w, h);
+      cam.aspect = w / h;
+      cam.updateProjectionMatrix();
+      base = Math.max(
+        7.2,
+        1.6 / (
+          Math.tan((cam.fov * Math.PI) / 360) *
+          cam.aspect
+        )
+      );
+    }
+
+    addEventListener("resize", rs);
+    rs();
+
+    const cv = renderer.domElement;
+
+    cv.addEventListener("pointerdown", (e) => {
+      drag = true;
+      lx = e.clientX;
+      ly = e.clientY;
+      cv.setPointerCapture(e.pointerId);
+    });
+
+    cv.addEventListener("pointermove", (e) => {
+      if (!drag) {
+        return;
+      }
+
+      pivot.rotation.y += (e.clientX - lx) * 0.01;
+      pivot.rotation.x = cl(
+        pivot.rotation.x + (e.clientY - ly) * 0.006,
+        -0.6,
+        0.6
+      );
+      lx = e.clientX;
+      ly = e.clientY;
+    });
+
+    cv.addEventListener("pointerup", () => {
+      drag = false;
+    });
+
+    cv.addEventListener("pointercancel", () => {
+      drag = false;
+    });
+
+    cv.addEventListener(
+      "wheel",
+      (e) => {
+        zoom = cl(
+          zoom * (1 + e.deltaY * 0.001),
+          0.4,
+          1.5
+        );
+      },
+      { passive: true }
+    );
+
+    sl.oninput = () => {
+      play = false;
+      b = +sl.value;
+    };
+
+    document.getElementById("re").onclick = () => {
+      tm = 0;
+      play = true;
+    };
+
+    function loop(now) {
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      tm += dt;
+
+      if (play) {
+        const x = cl((tm - 0.8) / 12, 0, 1);
+        b = x * x * (3 - 2 * x);
+        sl.value = b;
+      }
+
+      if (Math.abs(b - drawn) > 1e-4) {
+        parts.forEach((s) => upd(s, b));
+        drawn = b;
+      }
+
+      if (!drag) {
+        pivot.rotation.y += dt * 0.25;
+      }
+
+      plant.rotation.z = Math.sin(tm * 0.7) * 0.025;
+      plant.rotation.x = Math.cos(tm * 0.5) * 0.015;
+
+      for (let i = 0; i < NP; i++) {
+        pp[i * 3 + 1] += dt * 0.08;
+
+        if (pp[i * 3 + 1] > 2.5) {
+          pp[i * 3 + 1] = -2.5;
+        }
+      }
+
+      pg.attributes.position.needsUpdate = true;
+      cam.position.set(0, 0.3, base * zoom);
+      cam.lookAt(0, -0.1, 0);
+
+      
+
+      renderer.render(scene, cam);
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
